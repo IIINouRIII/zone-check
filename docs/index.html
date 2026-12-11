@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Zone Check — find the hour that works for every city</title>
+<meta name="description" content="Pick the cities, pick the working hours, and the page shows every hour of the day in local time and the one hour that fits the most people. Dates, time zones and daylight saving are computed in C++ compiled to WebAssembly. No account, no upload." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8C%8D%3C/text%3E%3C/svg%3E" />
+<link rel="canonical" href="https://iiinouriii.github.io/zone-check/" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Zone Check — the hour that works for every city" />
+<meta property="og:description" content="Pick the cities and the working hours: the page shows every hour of the day in local time and the best hour for a call. C++ core as WebAssembly, no upload." />
+<meta property="og:url" content="https://iiinouriii.github.io/zone-check/" />
+<meta property="og:image" content="https://iiinouriii.github.io/zone-check/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:site_name" content="Zone Check" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://iiinouriii.github.io/zone-check/og.png" />
+<style>
+  :root {
+    --bg: #0b0f1a; --panel: #121828; --line: #26314a; --text: #e7ecf6;
+    --muted: #94a3c0; --good: #34d399; --bad: #fb7185; --warn: #fbbf24;
+    --accent: #818cf8; --accent-soft: rgba(129, 140, 248, .16);
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f7fc; --panel: #fff; --line: #dde3f0; --text: #0b0f1a; --muted: #4d5870; --good: #0b7a58; --bad: #b3223a; --warn: #8a5b00; --accent: #4338ca; --accent-soft: rgba(67, 56, 202, .1); }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 20px 80px; }
+  header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 6px; }
+  h1 { font-size: 26px; margin: 0; letter-spacing: -.01em; }
+  h1 span { color: var(--accent); }
+  h2 { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 20px 0 10px; font-weight: 600; }
+  h2:first-of-type { margin-top: 0; }
+  .pill { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
+  p.sub { color: var(--muted); margin: 0 0 24px; max-width: 78ch; }
+  .grid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 4px; }
+  label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  input[type=date], select { font: inherit; font-size: 14px; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--text); }
+  button { font: inherit; font-size: 14px; padding: 8px 12px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #080c16; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:disabled:hover { border-color: var(--line); }
+  .palette { display: flex; flex-wrap: wrap; gap: 7px; }
+  .palette button { font-size: 13px; padding: 6px 10px; color: var(--muted); }
+  .palette button.on { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+  .cards { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .zone { border: 1px solid var(--line); border-radius: 12px; padding: 12px 13px; position: relative; }
+  .zone.work { border-color: color-mix(in srgb, var(--good) 55%, var(--line)); }
+  .zone-top { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+  .zone .name { font-size: 14px; color: var(--muted); }
+  .zone .remove { border: 0; padding: 0 2px; font-size: 16px; line-height: 1; color: var(--muted); }
+  .zone .remove:hover { color: var(--bad); }
+  .zone .time { font-size: 30px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .zone .time.off { color: var(--muted); }
+  .zone .meta { font-size: 12px; color: var(--muted); }
+  .zone .badge { font-size: 11px; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; margin-left: 4px; }
+  .verdict { font-size: 20px; font-weight: 700; line-height: 1.3; }
+  .verdict.good { color: var(--good); }
+  .verdict.warn { color: var(--warn); }
+  .verdict.bad { color: var(--bad); }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .rows { margin-top: 12px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .row:last-child { border-bottom: 0; }
+  .row span:first-child { color: var(--muted); }
+  .row b { font-variant-numeric: tabular-nums; text-align: right; }
+  .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .scroll { overflow-x: auto; margin: 0 -18px; padding: 0 18px; }
+  table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; min-width: 720px; }
+  th, td { padding: 5px 0; text-align: center; width: 34px; font-weight: 400; }
+  thead th { color: var(--muted); font-size: 11px; cursor: pointer; }
+  tbody th { text-align: left; width: 110px; padding-right: 8px; color: var(--muted); font-size: 12px; }
+  td { border-radius: 5px; color: var(--muted); }
+  td.work { background: var(--accent-soft); color: var(--text); }
+  td.best { box-shadow: inset 0 0 0 1px var(--accent); color: var(--text); }
+  td.picked, thead th.picked { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--text); }
+  thead th.best { color: var(--accent); font-weight: 700; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
+  .swatch.a { background: var(--accent-soft); }
+  .swatch.b { box-shadow: inset 0 0 0 1px var(--accent); }
+  pre { margin: 12px 0 0; padding: 12px; background: color-mix(in srgb, var(--bg) 60%, var(--panel)); border: 1px solid var(--line); border-radius: 10px; overflow: auto; font-size: 12px; }
+  .hidden { display: none; }
+  .about { margin-top: 20px; }
+  .about ol { margin: 0; padding-left: 20px; color: var(--muted); }
+  .about li { margin: 6px 0; }
+  .about b { color: var(--text); }
+  footer { color: var(--muted); font-size: 13px; margin-top: 40px; }
+  footer a { color: inherit; }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Zone <span>Check</span></h1>
+    <span class="pill">C++ in WebAssembly</span>
+    <span class="pill">no upload</span>
+    <span class="pill">no account</span>
+  </header>
+  <p class="sub">Pick the cities and the hours people work. The page shows every hour of the chosen day in local time and marks the hour that fits the most people. Dates, offsets and daylight saving are computed by a C++ core compiled to WebAssembly; the page keeps no account and sends nothing.</p>
+
+  <div class="grid">
+    <section class="card">
+      <div class="controls">
+        <label for="date">Date <input id="date" type="date" /></label>
+        <label for="start">Work starts <select id="start"></select></label>
+        <label for="end">Work ends <select id="end"></select></label>
+        <button id="now">Now</button>
+      </div>
+
+      <h2>Cities</h2>
+      <div class="palette" id="palette"></div>
+
+      <h2>Selected, at the chosen hour</h2>
+      <div class="cards" id="cards"></div>
+    </section>
+
+    <aside class="card" aria-live="polite">
+      <div class="verdict" id="verdict">…</div>
+      <div class="hint" id="verdictHint"></div>
+      <div class="rows" id="rows"></div>
+      <div class="actions">
+        <button id="copy" disabled>Copy the plan</button>
+        <button id="reset">Reset cities</button>
+      </div>
+      <pre id="raw" class="hidden"></pre>
+    </aside>
+  </div>
+
+  <section class="card about" style="margin-top:20px">
+    <h2>Every hour of the day</h2>
+    <div class="scroll"><table id="grid"></table></div>
+    <div class="legend">
+      <span><span class="swatch a"></span>inside the working hours</span>
+      <span><span class="swatch b"></span>best hour</span>
+      <span>click a column to compare that hour</span>
+    </div>
+  </section>
+
+  <section class="card about">
+    <h2>How it works</h2>
+    <ol>
+      <li><b>Dates.</b> The core turns a civil date into a day number with Howard Hinnant's algorithm, so month lengths, leap years and weekdays come from integer maths, not from a library.</li>
+      <li><b>Zones.</b> Each city is a standard offset plus one daylight rule: the European Union (last Sunday of March and October), the United States (second Sunday of March, first Sunday of November) or Australia (the southern summer). The rule turns an instant into an offset in seconds.</li>
+      <li><b>The hour.</b> For each of the 24 UTC hours the core counts the cities whose local clock is inside the window, then picks the hour with the most people and, on a tie, the one whose local times sit closest to 13:00.</li>
+    </ol>
+    <div class="hint">The same C++ file builds a command line tool: <code>zone --zones berlin,new-york,tokyo --date 2026-12-11</code>.</div>
+  </section>
+
+  <footer>
+    Made by <a href="https://github.com/IIINouRIII">NShik</a> · also try <a href="https://iiinouriii.github.io/tune-check/">Tune Check</a> for tuning, <a href="https://iiinouriii.github.io/margin-check/">Margin Check</a> for margin lines, <a href="https://iiinouriii.github.io/unit-doctor/">Unit Doctor</a> for units · <a href="https://github.com/IIINouRIII/zone-check">source</a> · <a href="tests.html">core tests</a>
+  </footer>
+</div>
+
+<script src="wasm.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

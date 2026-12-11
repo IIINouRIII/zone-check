@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Zone Check — core tests</title>
+<meta name="robots" content="noindex" />
+<style>
+  body { margin: 0; padding: 28px; background: #0b0f1a; color: #e7ecf6; font: 15px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  h1 { font: 600 20px/1.3 Inter, system-ui, sans-serif; margin: 0 0 4px; }
+  p { color: #94a3c0; margin: 0 0 18px; font-family: Inter, system-ui, sans-serif; }
+  ol { padding-left: 22px; }
+  li { margin: 4px 0; }
+  .pass { color: #34d399; }
+  .fail { color: #fb7185; }
+  #summary { font-weight: 700; margin-top: 16px; }
+  #summary.fail { color: #fb7185; }
+  #summary.pass { color: #34d399; }
+</style>
+</head>
+<body>
+<h1>Zone Check core — browser tests</h1>
+<p>The same C++ core the app uses, loaded from zone.wasm: dates, offsets, daylight saving and the meeting hour.</p>
+<ol id="out"></ol>
+<div id="summary">running…</div>
+
+<script src="wasm.js"></script>
+<script>
+(function () {
+  'use strict';
+  const out = document.getElementById('out');
+  const summaryEl = document.getElementById('summary');
+  let passed = 0, failed = 0;
+
+  function check(ok, text) {
+    const li = document.createElement('li');
+    li.className = ok ? 'pass' : 'fail';
+    li.textContent = (ok ? 'PASS ' : 'FAIL ') + text;
+    out.appendChild(li);
+    if (ok) passed++; else failed++;
+  }
+
+  ZoneCheckCore.load('zone.wasm').then(function (core) {
+    check(core.zones() === 12, 'the core knows twelve zones');
+    check(core.days(1970, 1, 1) === 0, '1970-01-01 is day 0');
+    check(core.days(2000, 1, 1) === 10957, '2000-01-01 is day 10957');
+
+    const civil = core.civil(core.days(2024, 2, 29));
+    check(civil[0] === 2024 && civil[1] === 2 && civil[2] === 29, 'the leap day survives the round trip');
+
+    check(core.weekday(core.days(1970, 1, 1)) === 4, '1970-01-01 was a Thursday');
+    check(core.weekday(core.days(2026, 12, 11)) === 5, '2026-12-11 is a Friday');
+
+    const f = core.fields(core.utc(2026, 12, 11, 12, 30));
+    check(f[0] === 2026 && f[1] === 12 && f[2] === 11 && f[3] === 12 && f[4] === 30,
+          'fields of 2026-12-11 12:30 UTC');
+    check(f[5] === 5, 'the fields carry the weekday');
+
+    check(core.offset(1, core.utc(2026, 1, 15, 12, 0)) === 3600, 'Berlin is UTC+1 in January');
+    check(core.offset(1, core.utc(2026, 7, 15, 12, 0)) === 7200, 'Berlin is UTC+2 in July');
+    check(core.offset(0, core.utc(2026, 7, 15, 12, 0)) === 3600, 'London is UTC+1 in July');
+    check(core.offset(9, core.utc(2026, 1, 15, 12, 0)) === -18000, 'New York is UTC-5 in January');
+    check(core.offset(9, core.utc(2026, 7, 15, 12, 0)) === -14400, 'New York is UTC-4 in July');
+    check(core.offset(6, core.utc(2026, 7, 15, 12, 0)) === 32400, 'Tokyo has no summer time');
+    check(core.offset(4, core.utc(2026, 7, 15, 12, 0)) === 19800, 'Kolkata is UTC+5:30');
+
+    check(core.offset(1, core.utc(2026, 3, 29, 0, 59)) === 3600, 'Berlin is winter one minute before the switch');
+    check(core.offset(1, core.utc(2026, 3, 29, 1, 0)) === 7200, 'Berlin is summer at 01:00 UTC');
+    check(core.offset(9, core.utc(2026, 3, 8, 6, 59)) === -18000, 'New York is winter before 07:00 UTC');
+    check(core.offset(9, core.utc(2026, 3, 8, 7, 0)) === -14400, 'New York is summer at 07:00 UTC');
+    check(core.nextChange(1, core.utc(2026, 1, 1, 0, 0)) === core.utc(2026, 3, 29, 1, 0),
+          'the next Berlin change is 2026-03-29 01:00 UTC');
+    check(core.nextChange(6, core.utc(2026, 1, 1, 0, 0)) === 0, 'Tokyo never changes');
+
+    check(core.offset(7, core.utc(2026, 1, 15, 0, 0)) === 39600, 'Sydney is UTC+11 in January');
+    check(core.offset(7, core.utc(2026, 7, 15, 0, 0)) === 36000, 'Sydney is UTC+10 in July');
+
+    const utc = core.utc(2026, 7, 15, 12, 0);
+    const berlin = core.fields(core.local(1, utc));
+    check(berlin[3] === 14, 'Berlin reads 14:00 at 12:00 UTC in July');
+    const kolkata = core.fields(core.local(4, utc));
+    check(kolkata[3] === 17 && kolkata[4] === 30, 'Kolkata reads 17:30');
+    check(Math.abs(core.fromLocal(1, core.local(1, utc)) - utc) < 1, 'a local time maps back to the same instant');
+
+    const dayStart = core.utc(2026, 12, 11, 0, 0);
+    const result = core.bestHour([1, 9, 6], 9, 18, dayStart);
+    check(result.best === 14, 'the best hour for Berlin, New York and Tokyo is 14:00 UTC');
+    check(result.counts[result.best] === 2, 'two of the three are at work then');
+    check(result.counts.filter(function (c) { return c === 2; }).length === 4, 'four hours put two of them at work');
+    check(result.counts[0] === 1, 'midnight UTC works for Tokyo only');
+
+    check(core.bestHour([1], 18, 9, dayStart).best === -1, 'an empty window is rejected');
+    check(core.selftest() === 10, 'the core self test passes 10 of 10');
+
+    return fetch('zone.wasm').then(function (r) { return r.arrayBuffer(); }).then(function (b) {
+      check(b.byteLength < 20000, 'the wasm is ' + (b.byteLength / 1024).toFixed(1) + ' KB');
+    });
+  }).then(function () {
+    summaryEl.textContent = passed + ' passed, ' + failed + ' failed';
+    summaryEl.className = failed ? 'fail' : 'pass';
+    document.title = (failed ? 'FAILED' : 'ALL PASS') + ' — Zone Check tests';
+  }).catch(function (err) {
+    check(false, 'the core loads: ' + err.message);
+    summaryEl.textContent = passed + ' passed, ' + failed + ' failed';
+    summaryEl.className = 'fail';
+    document.title = 'FAILED — Zone Check tests';
+  });
+})();
+</script>
+</body>
+</html>

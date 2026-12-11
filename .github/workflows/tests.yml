@@ -1,0 +1,49 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: C++ core (native)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          clang++ -std=c++17 -O2 -o test_core tests/test_core.cpp core/zone.cpp
+          clang++ -std=c++17 -O2 -o zone cli/main.cpp core/zone.cpp
+      - name: Test
+        run: ./test_core
+      - name: Self test
+        run: ./zone --selftest
+      - name: Run the command line tool
+        run: |
+          ./zone --zones london,berlin,tokyo --date 2026-12-11
+          ./zone --zones berlin,new-york,tokyo --date 2026-12-11 --json
+
+  wasm:
+    name: C++ core (WebAssembly)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install lld for wasm-ld
+        run: sudo apt-get update && sudo apt-get install -y lld
+      - name: Build wasm
+        run: |
+          clang++ --target=wasm32 -std=c++17 -O2 -ffreestanding -fno-exceptions -fno-rtti -nostdlib \
+            -Wl,--no-entry -Wl,--export-all -Wl,--export-memory \
+            -o docs/zone.wasm core/zone.cpp
+      - name: Test the wasm module
+        run: node --test tests/*.test.mjs
